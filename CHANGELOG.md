@@ -2,6 +2,12 @@
 
 All notable changes to Frostfall will be documented in this file.
 
+## [1.12.3](https://github.com/aquia-inc/frostfall/compare/v1.12.2...v1.12.3) (2026-12-04)
+
+### Bug Fixes
+
+* **steps:** click and hover web components with shadow DOM ([#90](https://github.com/aquia-inc/frostfall/issues/90)) ([486629c](https://github.com/aquia-inc/frostfall/commit/486629cbe15e977ec4e2409d910366094a7020cd)), closes [#85](https://github.com/aquia-inc/frostfall/issues/85) [#85](https://github.com/aquia-inc/frostfall/issues/85) [#85](https://github.com/aquia-inc/frostfall/issues/85)
+
 ## [1.12.2](https://github.com/aquia-inc/frostfall/compare/v1.12.1...v1.12.2) (2026-11-20)
 
 ### Bug Fixes
