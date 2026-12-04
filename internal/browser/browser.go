@@ -550,7 +550,10 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 		if err != nil {
 			return fmt.Errorf("click %q: %w", st.Click, err)
 		}
-		return el.Click(proto.InputMouseButtonLeft, 1)
+		if err := s.click(el); err != nil {
+			return fmt.Errorf("click %q: %w", st.Click, err)
+		}
+		return nil
 	case len(st.Fill) > 0:
 		for _, fv := range st.Fill {
 			el, err := s.page.Element(fv.Selector)
@@ -578,7 +581,10 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 		if err != nil {
 			return fmt.Errorf("hover %q: %w", st.Hover, err)
 		}
-		return el.Hover()
+		if err := s.hover(el); err != nil {
+			return fmt.Errorf("hover %q: %w", st.Hover, err)
+		}
+		return nil
 	case len(st.Select) > 0:
 		for _, fv := range st.Select {
 			sel, val := fv.Selector, fv.Value

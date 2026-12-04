@@ -307,6 +307,12 @@ scanning, not a general E2E framework.
 A step that fails (selector never appears within the test timeout) is an
 environment error (exit 3), not a violation.
 
+`click` and `hover` work on web components (VA.gov's `va-button`, USWDS
+elements): select the host, and the pointer lands on what its shadow DOM
+draws there. If another element covers the target, such as a cookie banner or
+a modal backdrop, the step waits for it to go away and fails at the test
+timeout with an error that names the covering element.
+
 If a page's results are flaky, replace `waitFor: networkIdle` with a CSS
 selector that only exists when the page is genuinely ready - that is almost
 always the fix.
