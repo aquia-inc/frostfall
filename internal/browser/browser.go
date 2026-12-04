@@ -269,6 +269,9 @@ type Session struct {
 	// other secrets; set for authenticated runs only, so a config without
 	// auth reports exactly what it always did.
 	redact bool
+	// filled is set once a fill or select step has run: the page may now
+	// hold a secret, so pointer errors name only built-in elements.
+	filled bool
 	// detach releases the contexts of out-of-process frames this session
 	// attached to (see attachFrame); outOfProcess counts those attaches.
 	detach       []context.CancelFunc
@@ -555,6 +558,7 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 		}
 		return nil
 	case len(st.Fill) > 0:
+		s.filled = true
 		for _, fv := range st.Fill {
 			el, err := s.page.Element(fv.Selector)
 			if err != nil {
@@ -586,6 +590,7 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 		}
 		return nil
 	case len(st.Select) > 0:
+		s.filled = true
 		for _, fv := range st.Select {
 			sel, val := fv.Selector, fv.Value
 			el, err := s.page.Element(sel)
