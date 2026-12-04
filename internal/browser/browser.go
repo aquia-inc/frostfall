@@ -269,8 +269,9 @@ type Session struct {
 	// other secrets; set for authenticated runs only, so a config without
 	// auth reports exactly what it always did.
 	redact bool
-	// filled is set once a fill or select step has run: the page may now
-	// hold a secret, so pointer errors name only built-in elements.
+	// filled is set once a fill or select step, or a press of a single
+	// character, has run: the page may now hold a secret, so pointer errors
+	// name only built-in elements.
 	filled bool
 	// detach releases the contexts of out-of-process frames this session
 	// attached to (see attachFrame); outOfProcess counts those attaches.
@@ -551,7 +552,7 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 	case st.Click != "":
 		el, err := s.page.Element(st.Click)
 		if err != nil {
-			return fmt.Errorf("click %q: %w", st.Click, err)
+			return fmt.Errorf("click %q: %w", st.Click, pointerErr(err))
 		}
 		if err := s.click(el); err != nil {
 			return fmt.Errorf("click %q: %w", st.Click, err)
@@ -577,13 +578,17 @@ func (s *Session) Step(st config.Step, baseURL, defaultWait string, settle time.
 		if err != nil {
 			return err
 		}
+		if _, named := namedKeys[st.Press]; !named {
+			// A run of single characters types a value as surely as fill.
+			s.filled = true
+		}
 		// Type, not Press: rod's Press sends only keydown, leaving the key
 		// held and keyup handlers unfired.
 		return s.page.Keyboard.Type(key)
 	case st.Hover != "":
 		el, err := s.page.Element(st.Hover)
 		if err != nil {
-			return fmt.Errorf("hover %q: %w", st.Hover, err)
+			return fmt.Errorf("hover %q: %w", st.Hover, pointerErr(err))
 		}
 		if err := s.hover(el); err != nil {
 			return fmt.Errorf("hover %q: %w", st.Hover, err)

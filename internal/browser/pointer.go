@@ -115,6 +115,7 @@ var (
 	errNoPointer = errors.New("the element has pointer-events: none, so the pointer cannot reach it")
 	errNoArea    = errors.New("the element has no visible area to put the pointer on (it has no size, or is clipped out of view)")
 	errPageThrew = errors.New("the page threw an error while the element was checked")
+	errNavigated = errors.New("the page navigated, or the element left it, while the pointer reached for it")
 )
 
 // frameCover names a cover that is a frame Frostfall could not trace back to
@@ -165,7 +166,7 @@ func (s *Session) pointerPoint(el *rod.Element) (*proto.Point, error) {
 func (s *Session) interactable(el *rod.Element) (*proto.Point, error) {
 	state, err := el.Eval(elementStateJS)
 	if err != nil {
-		return nil, pageErr(err)
+		return nil, err
 	}
 	switch state.Value.Str() {
 	case "detached":
@@ -180,7 +181,7 @@ func (s *Session) interactable(el *rod.Element) (*proto.Point, error) {
 	// A lazily loaded page can hold the element outside the viewport; it
 	// never becomes reachable without the scroll.
 	if err := el.ScrollIntoView(); err != nil {
-		return nil, pageErr(err)
+		return nil, err
 	}
 	shape, err := el.Shape()
 	if err != nil {
@@ -194,7 +195,7 @@ func (s *Session) interactable(el *rod.Element) (*proto.Point, error) {
 	// document ones, so the scroll offset is added (as rod does).
 	scroll, err := s.page.Eval(`() => ({ x: window.scrollX, y: window.scrollY })`)
 	if err != nil {
-		return nil, pageErr(err)
+		return nil, err
 	}
 	at, err := proto.DOMGetNodeForLocation{
 		X: int(pt.X) + scroll.Value.Get("x").Int(),
@@ -220,7 +221,7 @@ func (s *Session) interactable(el *rod.Element) (*proto.Point, error) {
 	defer func() { _ = proto.RuntimeReleaseObject{ObjectID: node.Object.ObjectID}.Call(s.page) }()
 	res, err := el.Evaluate(rod.Eval(pointerCheckJS, node.Object))
 	if err != nil {
-		return nil, pageErr(err)
+		return nil, err
 	}
 	var check coverCheck
 	if err := res.Value.Unmarshal(&check); err != nil {
@@ -274,14 +275,64 @@ func (s *Session) inTopDocument(at *proto.DOMGetNodeForLocationResult) (proto.DO
 	return node, true, nil
 }
 
-// pageErr keeps what a page script threw out of step errors: an exception's
-// text is the page's to choose. The context's own error passes through.
-func pageErr(err error) error {
-	var evalErr *rod.EvalError
-	if errors.As(err, &evalErr) {
+// pointerErr is the only way an error leaves the click and hover steps, and
+// it fails closed: what passes is the context's own error, Frostfall's fixed
+// messages, and rod's "cannot find element"; everything else is replaced by
+// a fixed message. rod's and Chrome's errors can carry the page's text: an
+// exception's message (rod.EvalError), or Chrome's description of a remote
+// object, tag#id.class as the page set them (rod.ObjectNotFoundError, which
+// rod returns when navigation destroyed the element's context). Of a CDP
+// error only the code is kept.
+func pointerErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var wait *waitError
+	if errors.As(err, &wait) {
+		return wait
+	}
+	for _, known := range []error{errDetached, errNoBox, errNoPointer, errNoArea, errPageThrew, errNavigated} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	}
+	var gone *rod.ObjectNotFoundError
+	if errors.As(err, &gone) {
+		return errNavigated
+	}
+	var threw *rod.EvalError
+	if errors.As(err, &threw) {
 		return errPageThrew
 	}
-	return err
+	var notFound *rod.ElementNotFoundError
+	if errors.As(err, &notFound) {
+		return &rod.ElementNotFoundError{}
+	}
+	var cdpErr *cdp.Error
+	if errors.As(err, &cdpErr) {
+		if navigatedAway(cdpErr.Message) || staleNode(cdpErr.Message) {
+			return errNavigated
+		}
+		return fmt.Errorf("the browser refused a command of the step (CDP error %d)", cdpErr.Code)
+	}
+	return fmt.Errorf("the step failed in the browser (%T)", err)
+}
+
+// staleNode reports a CDP message about a node or object that is no longer
+// there: the page replaced it, or navigated.
+func staleNode(msg string) bool {
+	for _, m := range []string{"Could not find object", "No node with given id", "does not belong to the document", "Could not find node"} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // nameRe is what a printed tag, id or class may look like. Anything else is
@@ -367,13 +418,14 @@ func describeParts(p *nameParts, strict bool) string {
 	return d
 }
 
-// hover moves the mouse onto el once nothing covers it.
+// hover moves the mouse onto el once nothing covers it. Its errors are
+// pointerErr's.
 func (s *Session) hover(el *rod.Element) error {
 	pt, err := s.pointerPoint(el)
 	if err != nil {
-		return err
+		return pointerErr(err)
 	}
-	return s.page.Mouse.MoveTo(*pt)
+	return pointerErr(s.page.Mouse.MoveTo(*pt))
 }
 
 // click hovers el, waits for it to be enabled, and clicks it with the left
@@ -386,7 +438,7 @@ func (s *Session) click(el *rod.Element) error {
 		if cause := s.page.GetContext().Err(); cause != nil {
 			return &waitError{fmt.Sprintf("the element is disabled; it was still disabled %s", ended(cause)), cause}
 		}
-		return pageErr(err)
+		return pointerErr(err)
 	}
-	return s.page.Mouse.Click(proto.InputMouseButtonLeft, 1)
+	return pointerErr(s.page.Mouse.Click(proto.InputMouseButtonLeft, 1))
 }

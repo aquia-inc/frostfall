@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/proto"
 
 	"github.com/aquia-inc/frostfall/internal/config"
@@ -95,8 +97,39 @@ func TestPointerErrorsKeepPageTextOut(t *testing.T) {
 			window.getComputedStyle = () => { throw new Error('leak ' + v); };
 		});
 		</script>`))
+	// The target's class takes the typed value, an overlay keeps the click
+	// waiting, and the page navigates away mid-wait: rod's error for the
+	// stale element quotes Chrome's description of it, class included.
+	mux.HandleFunc("/navigates", edgePage(`
+		<input id="pw"><button id="go">Go</button>
+		<div id="overlay" style="position: fixed; inset: 0; z-index: 10"></div>
+		<script>
+		document.querySelector('#pw').addEventListener('input', (e) => {
+			document.querySelector('#go').className = e.target.value;
+			clearTimeout(window.leave);
+			window.leave = setTimeout(() => { location.href = '/landing'; }, 400);
+		});
+		</script>`))
+	mux.HandleFunc("/landing", edgePage(`<p>landed</p>`))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+
+	t.Run("page navigates while the click waits", func(t *testing.T) {
+		s := openPointerPage(t, b, srv.URL+"/navigates", 10*time.Second)
+		if err := s.Step(config.Step{Fill: config.Fields{{Selector: "#pw", Value: secret}}}, srv.URL, "load", 0); err != nil {
+			t.Fatalf("fill: %v", err)
+		}
+		_, err := stepTimed(s, config.Step{Click: "#go"})
+		if err == nil {
+			t.Fatal("the click succeeded")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the filled value reached the error: %q", err)
+		}
+		if !errors.Is(err, errNavigated) {
+			t.Errorf("error = %q, want %q", err, errNavigated)
+		}
+	})
 
 	t.Run("page throws what was typed", func(t *testing.T) {
 		s := openPointerPage(t, b, srv.URL+"/throws", 10*time.Second)
@@ -445,4 +478,58 @@ func TestPointerThroughFrames(t *testing.T) {
 			t.Fatalf("error = %v, want the iframe named as the cover", err)
 		}
 	})
+}
+
+// TestPointerErrFailsClosed: of an error from rod or Chrome, only the
+// context's error and Frostfall's own messages pass; nothing the page set
+// (a remote object's description, an exception's text, CDP's data) does.
+func TestPointerErrFailsClosed(t *testing.T) {
+	obj := &proto.RuntimeRemoteObject{Type: "object", Description: "button#go." + secret}
+	cases := []struct {
+		name string
+		in   error
+		want string
+	}{
+		{"stale object", fmt.Errorf("wrapped: %w", &rod.ObjectNotFoundError{RuntimeRemoteObject: obj}), errNavigated.Error()},
+		{"page exception", &rod.EvalError{RuntimeExceptionDetails: &proto.RuntimeExceptionDetails{Text: "leak " + secret}}, errPageThrew.Error()},
+		{"context destroyed", &cdp.Error{Code: -32000, Message: "Execution context was destroyed.", Data: secret}, errNavigated.Error()},
+		{"other cdp error", &cdp.Error{Code: -32602, Message: "Invalid " + secret, Data: secret}, "the browser refused a command of the step (CDP error -32602)"},
+		{"unknown error", errors.New("something " + secret), "the step failed in the browser (*errors.errorString)"},
+		{"deadline", fmt.Errorf("%s: %w", secret, context.DeadlineExceeded), "context deadline exceeded"},
+		{"cancelled", fmt.Errorf("%s: %w", secret, context.Canceled), "context canceled"},
+		{"own sentinel", fmt.Errorf("%s: %w", secret, errDetached), errDetached.Error()},
+		{"element not found", &rod.ElementNotFoundError{}, "cannot find element"},
+	}
+	for _, c := range cases {
+		got := pointerErr(c.in)
+		if got.Error() != c.want {
+			t.Errorf("%s: pointerErr = %q, want %q", c.name, got, c.want)
+		}
+		if strings.Contains(got.Error(), secret) {
+			t.Errorf("%s: the page's text passed: %q", c.name, got)
+		}
+	}
+	if pointerErr(nil) != nil {
+		t.Error("pointerErr(nil) is not nil")
+	}
+}
+
+// TestPressOfACharacterCountsAsTyping: a run of press steps can type a value
+// as fill does, so a single character marks the session as holding one.
+func TestPressOfACharacterCountsAsTyping(t *testing.T) {
+	b := launch(t)
+	srv := httptest.NewServer(edgePage(`<input id="pw" autofocus>`))
+	t.Cleanup(srv.Close)
+	for _, c := range []struct {
+		key  string
+		want bool
+	}{{"h", true}, {"7", true}, {"Tab", false}, {"Enter", false}} {
+		s := openPointerPage(t, b, srv.URL, 10*time.Second)
+		if err := s.Step(config.Step{Press: c.key}, srv.URL, "load", 0); err != nil {
+			t.Fatalf("press %s: %v", c.key, err)
+		}
+		if s.filled != c.want || s.strictNames() != c.want {
+			t.Errorf("press %q: filled = %v, strictNames = %v, want %v", c.key, s.filled, s.strictNames(), c.want)
+		}
+	}
 }
