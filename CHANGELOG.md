@@ -2,6 +2,12 @@
 
 All notable changes to Frostfall will be documented in this file.
 
+## [1.12.4](https://github.com/aquia-inc/frostfall/compare/v1.12.3...v1.12.4) (2026-12-09)
+
+### Bug Fixes
+
+* **deps:** bump alpine from 3.24 to 3.25 in the docker-base group ([#92](https://github.com/aquia-inc/frostfall/issues/92)) ([a652782](https://github.com/aquia-inc/frostfall/commit/a652782d7d1ae83bf78714dddfd21b322c39e430))
+
 ## [1.12.3](https://github.com/aquia-inc/frostfall/compare/v1.12.2...v1.12.3) (2026-12-04)
 
 ### Bug Fixes
