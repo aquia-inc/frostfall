@@ -3,7 +3,7 @@ module github.com/aquia-inc/frostfall
 go 1.26.5
 
 require (
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/go-rod/rod v0.116.2
 	golang.org/x/net v0.63.0
 	gopkg.in/yaml.v3 v3.0.1
